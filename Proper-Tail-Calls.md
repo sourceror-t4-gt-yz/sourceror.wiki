@@ -231,10 +231,12 @@ fn encode_trampoline<H: HeapManager>(
 }
 
 ```
-The trampoline 
+The trampoline is a finite state machine implemented using loops. If the caller returned 1 (`is_tail = true`) the trampoline retrieves the tail call details and arguments from the unprotected stack and recursively executes the tail calls until the last function returns a 0 (`is_tail = 0`). The trampoline then retrieves the final result from the unprotected stack and exits.
+
 # Changelog
 1. `return_call` and trampoline shim to allow future browser support.
 2. Identification of undefined return to bypass trampoline.
 3. Adding `is_tail_callable` to `ir::Func` to prevent primitive functions from having wrong function signature in `encode_funcs`.
 4. Adding `is_import` in `OverloadEntry` to identify if an overload was imported or not to bypass the trampoline.
-5. thunk typing changes based on tail callable functions.
+5. thunks always return bool and hence no need to performing widening and restoring since result is already stored on unprotected stack.
+6. encoded arguments for indirect call store the arguments at an offset of 5 to allow tail calls to store function details.
