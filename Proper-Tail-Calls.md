@@ -173,7 +173,7 @@ When a tail `Appl` `Expr` is identified, the function details of the tail call a
 ```
 ## Application convention (function application - `func.rs`
 An indirect call to the caller is executed followed by triggering the trampoline.
-```
+```rust
 fn encode_trampoline<H: HeapManager>(
     return_type: Option<ir::VarType>,
     ctx: EncodeContext<H>,
