@@ -118,4 +118,123 @@ The approach chosen is to use the [linear memory unprotected stack](https://gith
 ## Auxiliary Trampoline Function
 The auxiliary trampoline function takes in the function and its arguments, and applies the functions to get the end result. It provides a simplified abstraction to the tail calling convention enabling the `Appl` semantic domain in WebAssembly. The underlying implementation of the trampoline, however, is not a function but instead a WebAssembly loop that keeps executing until the `Bool` returned by a function is false followed by fetching the result from the unprotected stack(linear memory).
 
-# adf 
+# Implemenation
+The implementation of the trampoline revolves around changing the following conventions in the backend. Please refer to the code comments for a detailed explanation and in-depth changes to the wasm stack.
+
+## Return convention (function declaration - `func.rs`)
+``` rust
+        ir::ExprKind::Return { expr: inner_expr } => {
+            // For return expressions, we assume that any type inference engine already ensures that:
+            // - the return type of this function is not Void
+            // - the inner expr type is not Void
+            // - the return type is at least as wide as the inner expr type
+            match inner_expr.vartype {
+                None => panic!("ICE: IR->Wasm: expression in return statement cannot be Void"),
+                Some(inner_type) => {
+                    match ctx.return_type {
+                        None => panic!("ICE: IR->Wasm: cannot have return expression in a function that returns Void"),
+                        Some(ret_type) => {
+                            // net wasm stack: [] -> [<expr.vartype>]
+                            encode_expr(inner_expr, ctx, mutctx, 
+                            {
+                                // net wasm stack: [inner_type] -> []
+                                encode_result_return_calling_conv(
+                                    inner_type,
+                                    ctx.stackptr,
+                                    mutctx.scratch_mut(),
+                                    expr_builder,
+                                );
+                                // net wasm stack: [] -> [i32(is_tail == 0)]
+                                expr_builder.i32_const(0);
+                            }
+                            expr_builder.return_();
+                        }
+                    }
+                }
+            }
+
+```
+The primary change over here is that after encoding the inner expression of the return, the return value is converted to type `Any` and always stored on the unprotected stack for the trampoline to retrieve. The assumption here is that an early return will happen in case of a tail call preventing the return convention.
+
+## Encode tail call (function declaration - `func.rs`)
+When a tail `Appl` `Expr` is identified, the function details of the tail call are stored on the unprotected stack, 1 is pushed on the operand stack in WebAssembly and an early return is triggered. Hence, caller returns `is_tail = true`.
+```rust
+                encode_tail_appl(
+                    expr.vartype,
+                    func,
+                    args,
+                    location,
+                    ctx,
+                    mutctx,
+                    expr_builder,
+                );
+                // Early return
+                expr_builder.return_();
+```
+## Application convention (function application - `func.rs`
+An indirect call to the caller is executed followed by triggering the trampoline.
+```
+fn encode_trampoline<H: HeapManager>(
+    return_type: Option<ir::VarType>,
+    ctx: EncodeContext<H>,
+    mutctx: &mut MutContext,
+    expr_builder: &mut wasmgen::ExprBuilder,
+) {
+    // If [i32(is_tail == 1)] run tail_calling conv again. If [i32(is_tail == 0)]
+    // then run post_appl_calling_conv already as no further tail calls.
+    mutctx.with_unused_landing(|mutctx| {
+        multi_value_polyfill::if_(
+            encode_opt_vartype(return_type),
+            ctx.options.wasm_multi_value,
+            mutctx,
+            expr_builder,
+            |mutctx, expr_builder| {
+                // net wasm stack: [i32(is_tail == 1)] -> [i32(is_tail == 1)] or
+                // net wasm stack: [i32(is_tail == 1)] -> [i32(is_tail === 0)]
+                encode_tail_calling_conv(ctx, mutctx, expr_builder);
+                expr_builder.if_(&[]);
+                {
+                    // Keep looping until the i32 value on the stack is 0.
+                    expr_builder.loop_(&[]);
+                    {
+                        encode_tail_calling_conv(ctx, mutctx, expr_builder);
+                        expr_builder.br_if(0);
+                    }
+                    expr_builder.end();
+                }
+                expr_builder.end();
+
+                // Now that no other tail calls need to be run, we can retreive
+                // the result from the unprotected stack.
+
+                // net wasm stack: [] -> [ir_return_type]
+                encode_post_appl_calling_conv(
+                    Some(ir::VarType::Any),
+                    ctx.options.wasm_multi_value,
+                    ctx.stackptr,
+                    mutctx.scratch_mut(),
+                    expr_builder,
+                );
+            },
+            |mutctx, expr_builder| {
+                // net wasm stack: [] -> [ir_return_type]
+                encode_post_appl_calling_conv(
+                    Some(ir::VarType::Any),
+                    ctx.options.wasm_multi_value,
+                    ctx.stackptr,
+                    mutctx.scratch_mut(),
+                    expr_builder,
+                );
+            },
+        );
+    });
+}
+
+```
+The trampoline 
+# Changelog
+1. `return_call` and trampoline shim to allow future browser support.
+2. Identification of undefined return to bypass trampoline.
+3. Adding `is_tail_callable` to `ir::Func` to prevent primitive functions from having wrong function signature in `encode_funcs`.
+4. Adding `is_import` in `OverloadEntry` to identify if an overload was imported or not to bypass the trampoline.
+5. thunk typing changes based on tail callable functions.
