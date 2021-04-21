@@ -1,1 +1,2 @@
-asdf
+# Motivation
+There is no system test framework for Sourceror which limits development and makes feature integration harder. The obvious choice was to add the system test framework to the `sourceror-driver`. However, due to integration limitations between typescript, browser compatible test frameworks and js-slang, the end to end testing framework was written from scratch using wasm-pack for compiling the sourceror compiler to wasm. Browser support was added to allow test cases to use the browser experimental features and not be shackled by the limitations of node's WebAssembly support. js-slang was decoupled from the framework due to parser limitation and inconvenience of testing features across different chapters concurrently. Hot reloading was added end to 
