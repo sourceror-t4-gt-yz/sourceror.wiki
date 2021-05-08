@@ -284,7 +284,7 @@ pub fn wrap_import(
     wasm_funcidx
 }
 ```
-The the wrap_import function calls the imported function directly and stores the result onto the unprotected stack and returns i32(is_tail = 0). Application of imported functions always calls the wrapper.
+The the wrap_import function calls the imported function directly and stores the result onto the unprotected stack and returns `i32(is_tail = 0)`. Application of imported functions always calls the wrapper.
 
 # Changelog
 1. `return_call` and trampoline shim to allow future browser support.
