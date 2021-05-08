@@ -171,7 +171,7 @@ When a tail `Appl` `Expr` is identified, the function details of the tail call a
                 // Early return
                 expr_builder.return_();
 ```
-## Application convention (function application - `func.rs`
+## Application convention (function application - `func.rs`)
 An indirect call to the caller is executed followed by triggering the trampoline.
 ```rust
 fn encode_trampoline<H: HeapManager>(
@@ -232,6 +232,59 @@ fn encode_trampoline<H: HeapManager>(
 
 ```
 The trampoline is a finite state machine implemented using loops. If the caller returned 1 (`is_tail = true`) the trampoline retrieves the tail call details and arguments from the unprotected stack and recursively executes the tail calls until the last function returns a 0 (`is_tail = 0`). The trampoline then retrieves the final result from the unprotected stack and exits.
+
+## FFI Imported Function Wrapper
+FFI functions imported from javascript do not follow the trampoline calling convention. Hence, a wrapper function needs to be created for each imported function that adapts the imported functions to the trampoline calling convention.
+```rust
+// Call imported ffi functions directly and store result on the unprotected stack.
+// Allows imported functions to follow the trampoline calling convention with thunks.
+// The wrapper function is called instead of the imported function.
+pub fn wrap_import(
+    imported_func: &wasmgen::ImportedFunc,
+    result_type: &ir::VarType,
+    wasm_module: &mut wasmgen::WasmModule,
+    stackptr: wasmgen::GlobalIdx,
+) -> wasmgen::FuncIdx {
+    // register the wrapper function to ge the local function id
+    let (_, wasm_funcidx) = wasm_module.register_func(&imported_func.func_type);
+
+    // Code for the wrapper function
+    let mut code_builder = wasmgen::CodeBuilder::new(imported_func.func_type.clone());
+    {
+        let (locals_builder, expr_builder) = code_builder.split();
+        let mut scratch: Scratch = Scratch::new(locals_builder);
+
+        // net wasm stack: [] -> [<num_args>]
+        for (i, _) in imported_func
+            .func_type
+            .param_types
+            .iter()
+            .copied()
+            .enumerate()
+        {
+            expr_builder.local_get(wasmgen::LocalIdx { idx: i as u32 });
+        }
+
+        // call the real imported function
+        expr_builder.call(imported_func.func_idx);
+
+        // Store the result of the function call on the unprotected stack with type any.
+        // net wasm stack: [<result_type>] -> []
+        encode_result_return_calling_conv(*result_type, stackptr, &mut scratch, expr_builder);
+
+        // net wasm stack: [] -> [i32(is_tail = 0)]
+        expr_builder.i32_const(0);
+        expr_builder.return_();
+
+        expr_builder.end();
+    }
+    // commit the wrapper function function
+    wasm_module.commit_func(wasm_funcidx, code_builder);
+
+    wasm_funcidx
+}
+```
+The the wrap_import function calls the imported function directly and stores the result onto the unprotected stack and returns i32(is_tail = 0). Application of imported functions always calls the wrapper.
 
 # Changelog
 1. `return_call` and trampoline shim to allow future browser support.
